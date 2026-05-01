@@ -325,29 +325,35 @@ function lockTetrisPiece() {
 }
 
 function clearTetrisLines() {
-  for (var y = 0; y < GRID_HEIGHT; y++) {
-    var lineFull = true;
-    for (var x = 0; x < GRID_WIDTH; x++) {
+  var columnsCleared = 0;
+  
+  for (var x = GRID_WIDTH - 1; x >= 0; x--) {
+    var columnFull = true;
+    for (var y = 0; y < GRID_HEIGHT; y++) {
       if (!tetrisBoard[y * GRID_WIDTH + x]) {
-        lineFull = false;
+        columnFull = false;
         break;
       }
     }
     
-    if (lineFull) {
-      tetrisLinesCleared++;
-      tetrisScore += 100 * tetrisLevel;
+    if (columnFull) {
+      columnsCleared++;
       
-      for (var clearY = y; clearY > 0; clearY--) {
-        for (var clearX = 0; clearX < GRID_WIDTH; clearX++) {
-          tetrisBoard[clearY * GRID_WIDTH + clearX] = tetrisBoard[(clearY - 1) * GRID_WIDTH + clearX];
+      for (var moveX = x; moveX > 0; moveX--) {
+        for (var moveY = 0; moveY < GRID_HEIGHT; moveY++) {
+          tetrisBoard[moveY * GRID_WIDTH + moveX] = tetrisBoard[moveY * GRID_WIDTH + (moveX - 1)];
         }
       }
       
-      for (var clearX = 0; clearX < GRID_WIDTH; clearX++) {
-        tetrisBoard[clearX] = 0;
+      for (var moveY = 0; moveY < GRID_HEIGHT; moveY++) {
+        tetrisBoard[moveY * GRID_WIDTH + 0] = 0;
       }
     }
+  }
+  
+  if (columnsCleared > 0) {
+    tetrisLinesCleared += columnsCleared;
+    tetrisScore += columnsCleared;
   }
 }
 
