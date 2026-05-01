@@ -1,8 +1,10 @@
 'use strict';
 
 var GRID_WIDTH = 40;
+var GRID_HEIGHT = 4;
 var SNAKE_CELL = 1;
 var FOOD_CELL = 2;
+var TETRIS_BLOCK = 3;
 var UP = {x: 0, y: -1};
 var DOWN = {x: 0, y: 1};
 var LEFT = {x: -1, y: 0};
@@ -10,6 +12,7 @@ var RIGHT = {x: 1, y: 0};
 var INITIAL_SNAKE_LENGTH = 4;
 var BRAILLE_SPACE = '\u2800';
 
+var currentGame = 'snake'; // 'snake' or 'tetris'
 var grid;
 var snake;
 var currentDirection;
@@ -19,13 +22,47 @@ var gamePaused = false;
 var urlRevealed = false;
 var whitespaceReplacementChar;
 
+// Tetris variables
+var tetrisBoard;
+var currentPiece;
+var tetrisScore;
+var tetrisLinesCleared;
+var tetrisLevel;
+var tetrisGameOver;
+
+// Tetris pieces (I, O, T, L, J, S, Z) - adapted for 4-row height, horizontal movement
+var TETRIS_PIECES = [
+  // I piece (4 cells)
+  [[1, 1, 1, 1]],
+  // O piece (2x2)
+  [[1, 1],
+   [1, 1]],
+  // T piece
+  [[1, 1, 1],
+   [0, 1, 0]],
+  // L piece
+  [[1, 0],
+   [1, 0],
+   [1, 1]],
+  // J piece
+  [[0, 1],
+   [0, 1],
+   [1, 1]],
+  // S piece
+  [[0, 1, 1],
+   [1, 1, 0]],
+  // Z piece
+  [[1, 1, 0],
+   [0, 1, 1]]
+];
+
 function main() {
   detectBrowserUrlWhitespaceEscaping();
   cleanUrl();
   setupEventHandlers();
   drawMaxScore();
   initUrlRevealed();
-  startGame();
+  switchGame('snake');
 
   var lastFrameTime = Date.now();
   window.requestAnimationFrame(function frameHandler() {
@@ -40,8 +77,6 @@ function main() {
 }
 
 function detectBrowserUrlWhitespaceEscaping() {
-  // Write two Braille whitespace characters to the hash because Firefox doesn't
-  // escape single WS chars between words.
   history.replaceState(null, null, '#' + BRAILLE_SPACE + BRAILLE_SPACE)
   if (location.hash.indexOf(BRAILLE_SPACE) == -1) {
     console.warn('Browser is escaping whitespace characters on URL')
@@ -53,35 +88,60 @@ function detectBrowserUrlWhitespaceEscaping() {
 }
 
 function cleanUrl() {
-  // In order to have the most space for the game, shown on the URL hash,
-  // remove all query string parameters and trailing / from the URL.
   history.replaceState(null, null, location.pathname.replace(/\b\/$/, ''));
 }
 
 function setupEventHandlers() {
   var directionsByKey = {
-    // Arrows
     37: LEFT, 38: UP, 39: RIGHT, 40: DOWN,
-    // WASD
     87: UP, 65: LEFT, 83: DOWN, 68: RIGHT,
-    // hjkl
     75: UP, 72: LEFT, 74: DOWN, 76: RIGHT
   };
 
   document.onkeydown = function (event) {
     var key = event.keyCode;
     if (key in directionsByKey) {
-      changeDirection(directionsByKey[key]);
+      if (currentGame === 'snake') {
+        changeDirection(directionsByKey[key]);
+      } else {
+        moveTetrisPiece(directionsByKey[key]);
+      }
+    }
+    if (key === 82) { // R key for rotate in tetris
+      if (currentGame === 'tetris') {
+        rotateTetrisPiece();
+      }
     }
   };
 
-  // Use touchstart instead of mousedown because these arrows are only shown on
-  // touch devices, and also because there is a delay between touchstart and
-  // mousedown on those devices, and the game should respond ASAP.
-  $('#up').ontouchstart = function () { changeDirection(UP) };
-  $('#down').ontouchstart = function () { changeDirection(DOWN) };
-  $('#left').ontouchstart = function () { changeDirection(LEFT) };
-  $('#right').ontouchstart = function () { changeDirection(RIGHT) };
+  $('#up').ontouchstart = function () { 
+    if (currentGame === 'snake') {
+      changeDirection(UP);
+    } else {
+      moveTetrisPiece(UP);
+    }
+  };
+  $('#down').ontouchstart = function () { 
+    if (currentGame === 'snake') {
+      changeDirection(DOWN);
+    } else {
+      moveTetrisPiece(DOWN);
+    }
+  };
+  $('#left').ontouchstart = function () { 
+    if (currentGame === 'snake') {
+      changeDirection(LEFT);
+    } else {
+      moveTetrisPiece(LEFT);
+    }
+  };
+  $('#right').ontouchstart = function () { 
+    if (currentGame === 'snake') {
+      changeDirection(RIGHT);
+    } else {
+      moveTetrisPiece(RIGHT);
+    }
+  };
 
   window.onblur = function pauseGame() {
     gamePaused = true;
@@ -107,24 +167,23 @@ function setupEventHandlers() {
       content.classList.remove('hidden');
       expandable.classList.toggle('expanded');
     };
-    // Hide the expand button or the content when the animation ends so those
-    // elements are not interactive anymore.
-    // Surely there's a way to do this with CSS animations more directly.
     expandable.ontransitionend = function () {
       var expanded = expandable.classList.contains('expanded');
       expand.classList.toggle('hidden', expanded);
       content.classList.toggle('hidden', !expanded);
     };
   });
+
+  // Game switch button
+  $('#game-switch').onclick = function () {
+    switchGame(currentGame === 'snake' ? 'tetris' : 'snake');
+  };
 }
 
 function initUrlRevealed() {
   setUrlRevealed(Boolean(localStorage.urlRevealed));
 }
 
-// Some browsers don't display the page URL, either partially (e.g. Safari) or
-// entirely (e.g. mobile in-app web-views). To make the game playable in such
-// cases, the player can choose to "reveal" the URL within the page body.
 function setUrlRevealed(value) {
   urlRevealed = value;
   $('#url-container').classList.toggle('invisible', !urlRevealed);
@@ -135,7 +194,19 @@ function setUrlRevealed(value) {
   }
 }
 
-function startGame() {
+function switchGame(game) {
+  currentGame = game;
+  $('#game-switch').textContent = currentGame === 'snake' ? 'Play Tetris' : 'Play Snake';
+  document.title = currentGame === 'snake' ? 'URL Snake!' : 'URL Tetris!';
+  
+  if (currentGame === 'snake') {
+    startSnakeGame();
+  } else {
+    startTetrisGame();
+  }
+}
+
+function startSnakeGame() {
   grid = new Array(GRID_WIDTH * 4);
   snake = [];
   for (var x = 0; x < INITIAL_SNAKE_LENGTH; x++) {
@@ -149,7 +220,146 @@ function startGame() {
   dropFood();
 }
 
+function startTetrisGame() {
+  tetrisBoard = new Array(GRID_WIDTH * GRID_HEIGHT);
+  tetrisScore = 0;
+  tetrisLinesCleared = 0;
+  tetrisLevel = 1;
+  tetrisGameOver = false;
+  spawnTetrisPiece();
+}
+
+function spawnTetrisPiece() {
+  var pieceIndex = Math.floor(Math.random() * TETRIS_PIECES.length);
+  currentPiece = {
+    shape: JSON.parse(JSON.stringify(TETRIS_PIECES[pieceIndex])),
+    x: 0,
+    y: Math.floor((GRID_HEIGHT - TETRIS_PIECES[pieceIndex].length) / 2)
+  };
+  
+  if (isTetrisCollision()) {
+    tetrisGameOver = true;
+  }
+}
+
+function isTetrisCollision(offsetX, offsetY, shape) {
+  offsetX = offsetX || 0;
+  offsetY = offsetY || 0;
+  shape = shape || currentPiece.shape;
+  
+  for (var y = 0; y < shape.length; y++) {
+    for (var x = 0; x < shape[y].length; x++) {
+      if (shape[y][x]) {
+        var boardX = currentPiece.x + x + offsetX;
+        var boardY = currentPiece.y + y + offsetY;
+        
+        if (boardX < 0 || boardX >= GRID_WIDTH || boardY < 0 || boardY >= GRID_HEIGHT) {
+          return true;
+        }
+        
+        if (tetrisBoard[boardY * GRID_WIDTH + boardX]) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function moveTetrisPiece(direction) {
+  if (tetrisGameOver) {
+    startTetrisGame();
+    return;
+  }
+  
+  if (direction === LEFT) {
+    if (!isTetrisCollision(-1, 0)) {
+      currentPiece.x -= 1;
+    }
+  } else if (direction === RIGHT) {
+    if (!isTetrisCollision(1, 0)) {
+      currentPiece.x += 1;
+    }
+  } else if (direction === UP) {
+    if (!isTetrisCollision(0, -1)) {
+      currentPiece.y -= 1;
+    }
+  } else if (direction === DOWN) {
+    if (!isTetrisCollision(0, 1)) {
+      currentPiece.y += 1;
+    }
+  }
+}
+
+function rotateTetrisPiece() {
+  if (tetrisGameOver) return;
+  
+  var shape = currentPiece.shape;
+  var newShape = [];
+  
+  for (var x = 0; x < shape[0].length; x++) {
+    newShape[x] = [];
+    for (var y = shape.length - 1; y >= 0; y--) {
+      newShape[x][shape.length - 1 - y] = shape[y][x];
+    }
+  }
+  
+  if (!isTetrisCollision(0, 0, newShape)) {
+    currentPiece.shape = newShape;
+  }
+}
+
+function lockTetrisPiece() {
+  for (var y = 0; y < currentPiece.shape.length; y++) {
+    for (var x = 0; x < currentPiece.shape[y].length; x++) {
+      if (currentPiece.shape[y][x]) {
+        var boardX = currentPiece.x + x;
+        var boardY = currentPiece.y + y;
+        tetrisBoard[boardY * GRID_WIDTH + boardX] = TETRIS_BLOCK;
+      }
+    }
+  }
+  
+  clearTetrisLines();
+  spawnTetrisPiece();
+}
+
+function clearTetrisLines() {
+  for (var y = 0; y < GRID_HEIGHT; y++) {
+    var lineFull = true;
+    for (var x = 0; x < GRID_WIDTH; x++) {
+      if (!tetrisBoard[y * GRID_WIDTH + x]) {
+        lineFull = false;
+        break;
+      }
+    }
+    
+    if (lineFull) {
+      tetrisLinesCleared++;
+      tetrisScore += 100 * tetrisLevel;
+      
+      for (var clearY = y; clearY > 0; clearY--) {
+        for (var clearX = 0; clearX < GRID_WIDTH; clearX++) {
+          tetrisBoard[clearY * GRID_WIDTH + clearX] = tetrisBoard[(clearY - 1) * GRID_WIDTH + clearX];
+        }
+      }
+      
+      for (var clearX = 0; clearX < GRID_WIDTH; clearX++) {
+        tetrisBoard[clearX] = 0;
+      }
+    }
+  }
+}
+
 function updateWorld() {
+  if (currentGame === 'snake') {
+    updateSnake();
+  } else {
+    updateTetris();
+  }
+}
+
+function updateSnake() {
   if (moveQueue.length) {
     currentDirection = moveQueue.pop();
   }
@@ -164,8 +374,8 @@ function updateWorld() {
     && !(newX === tail.x && newY === tail.y);
 
   if (outOfBounds || collidesWithSelf) {
-    endGame();
-    startGame();
+    endSnakeGame();
+    startSnakeGame();
     return;
   }
 
@@ -175,7 +385,6 @@ function updateWorld() {
     setCellAt(tail.x, tail.y, null);
   }
 
-  // Advance head after tail so it can occupy the same cell on next tick.
   setCellAt(newX, newY, SNAKE_CELL);
   snake.unshift({x: newX, y: newY});
 
@@ -184,8 +393,18 @@ function updateWorld() {
   }
 }
 
-function endGame() {
-  var score = currentScore();
+function updateTetris() {
+  if (tetrisGameOver) return;
+  
+  if (!isTetrisCollision(1, 0)) {
+    currentPiece.x += 1;
+  } else {
+    lockTetrisPiece();
+  }
+}
+
+function endSnakeGame() {
+  var score = currentSnakeScore();
   var maxScore = parseInt(localStorage.maxScore || 0);
   if (score > 0 && score > maxScore && hasMoved) {
     localStorage.maxScore = score;
@@ -196,28 +415,24 @@ function endGame() {
 }
 
 function drawWorld() {
-  var hash = '#|' + gridString() + '|[score:' + currentScore() + ']';
+  var hash;
+  
+  if (currentGame === 'snake') {
+    hash = '#|' + snakeGridString() + '|[score:' + currentSnakeScore() + ']';
+  } else {
+    hash = '#|' + tetrisGridString() + '|[score:' + tetrisScore + ']';
+  }
 
   if (urlRevealed) {
-    // Use the original game representation on the on-DOM view, as there are no
-    // escaping issues there.
     $('#url').textContent = location.href.replace(/#.*$/, '') + hash;
   }
 
-  // Modern browsers escape whitespace characters on the address bar URL for
-  // security reasons. In case this browser does that, replace the empty Braille
-  // character with a non-whitespace (and hopefully non-intrusive) symbol.
   if (whitespaceReplacementChar) {
     hash = hash.replace(/\u2800/g, whitespaceReplacementChar);
   }
 
   history.replaceState(null, null, hash);
 
-  // Some browsers have a rate limit on history.replaceState() calls, resulting
-  // in the URL not updating at all for a couple of seconds. In those cases,
-  // location.hash is updated directly, which is unfortunate, as it causes a new
-  // navigation entry to be created each time, effectively hijacking the user's
-  // back button.
   if (decodeURIComponent(location.hash) !== hash) {
     console.warn(
       'history.replaceState() throttling detected. Using location.hash fallback'
@@ -226,13 +441,9 @@ function drawWorld() {
   }
 }
 
-function gridString() {
+function snakeGridString() {
   var str = '';
   for (var x = 0; x < GRID_WIDTH; x += 2) {
-    // Unicode Braille patterns are 256 code points going from 0x2800 to 0x28FF.
-    // They follow a binary pattern where the bits are, from least significant
-    // to most: ⠁⠂⠄⠈⠐⠠⡀⢀
-    // So, for example, 147 (10010011) corresponds to ⢓
     var n = 0
       | bitAt(x, 0) << 0
       | bitAt(x, 1) << 1
@@ -247,15 +458,79 @@ function gridString() {
   return str;
 }
 
+function tetrisGridString() {
+  var str = '';
+  for (var x = 0; x < GRID_WIDTH; x += 2) {
+    var n = 0;
+    
+    for (var bitY = 0; bitY < 4; bitY++) {
+      for (var bitX = 0; bitX < 2; bitX++) {
+        var boardX = x + bitX;
+        var boardY = bitY;
+        var isSet = false;
+        
+        if (tetrisBoard[boardY * GRID_WIDTH + boardX]) {
+          isSet = true;
+        }
+        
+        if (currentPiece && !tetrisGameOver) {
+          for (var py = 0; py < currentPiece.shape.length; py++) {
+            for (var px = 0; px < currentPiece.shape[py].length; px++) {
+              if (currentPiece.shape[py][px]) {
+                var pieceX = currentPiece.x + px;
+                var pieceY = currentPiece.y + py;
+                if (pieceX === boardX && pieceY === boardY) {
+                  isSet = true;
+                }
+              }
+            }
+          }
+        }
+        
+        if (isSet) {
+          if (bitX === 0) {
+            if (bitY === 0) n |= 1 << 0;
+            else if (bitY === 1) n |= 1 << 1;
+            else if (bitY === 2) n |= 1 << 2;
+            else if (bitY === 3) n |= 1 << 6;
+          } else {
+            if (bitY === 0) n |= 1 << 3;
+            else if (bitY === 1) n |= 1 << 4;
+            else if (bitY === 2) n |= 1 << 5;
+            else if (bitY === 3) n |= 1 << 7;
+          }
+        }
+      }
+    }
+    
+    str += String.fromCharCode(0x2800 + n);
+  }
+  return str;
+}
+
+function gridString() {
+  return snakeGridString();
+}
+
 function tickTime() {
-  // Game speed increases as snake grows.
-  var start = 125;
-  var end = 75;
-  return start + snake.length * (end - start) / grid.length;
+  if (currentGame === 'snake') {
+    var start = 125;
+    var end = 75;
+    return start + snake.length * (end - start) / grid.length;
+  } else {
+    return Math.max(100, 300 - tetrisLevel * 20);
+  }
+}
+
+function currentSnakeScore() {
+  return snake.length - INITIAL_SNAKE_LENGTH;
 }
 
 function currentScore() {
-  return snake.length - INITIAL_SNAKE_LENGTH;
+  if (currentGame === 'snake') {
+    return currentSnakeScore();
+  }
+  return tetrisScore;
 }
 
 function cellAt(x, y) {
@@ -292,7 +567,6 @@ function changeDirection(newDir) {
   var lastDir = moveQueue[0] || currentDirection;
   var opposite = newDir.x + lastDir.x === 0 && newDir.y + lastDir.y === 0;
   if (!opposite) {
-    // Process moves in a queue to prevent multiple direction changes per tick.
     moveQueue.unshift(newDir);
   }
   hasMoved = true;
@@ -317,8 +591,6 @@ function drawMaxScore() {
   };
 }
 
-// Expands the high score details if collapsed. Only done when beating the
-// highest score, to grab the player's attention.
 function showMaxScore() {
   if ($('#max-score-container.expanded')) return
   $('#max-score-container .expand-btn').click();
@@ -326,7 +598,7 @@ function showMaxScore() {
 
 function shareScore(scorePoints, grid) {
   var message = '|' + grid + '| Got ' + scorePoints +
-    ' playing this stupid snake game on the browser URL!';
+    ' playing this stupid game on the browser URL!';
   var url = $('link[rel=canonical]').href;
   if (navigator.share) {
     navigator.share({text: message, url: url});
@@ -344,26 +616,9 @@ function showShareNote(message) {
   setTimeout(function () { note.classList.add("invisible") }, 1000);
 }
 
-// Super hacky function to pick a suitable character to replace the empty
-// Braille character (u+2800) when the browser escapes whitespace on the URL.
-// We want to pick a character that's close in width to the empty Braille symbol
-// —so the game doesn't stutter horizontally—, and also pick something that's
-// not too visually noisy. So we actually measure how wide and how "dark" some
-// candidate characters are when rendered by the browser (using a canvas) and
-// pick the first that passes both criteria.
 function pickWhitespaceReplacementChar() {
   var candidates = [
-    // U+0ADF is part of the Gujarati Unicode blocks, but it doesn't have an
-    // associated glyph. For some reason, Chrome renders is as totally blank and
-    // almost the same size as the Braille empty character, but it doesn't
-    // escape it on the address bar URL, so this is the perfect replacement
-    // character. This behavior of Chrome is probably a bug, and might be
-    // changed at any time, and in other browsers like Firefox this character is
-    // rendered with an ugly "undefined" glyph, so it'll get filtered out by the
-    // width or the "blankness" check in either of those cases.
     ['૟', 'strange symbols'],
-    // U+27CB Mathematical Rising Diagonal, not a great replacement for
-    // whitespace, but is close to the correct size and blank enough.
     ['⟋', 'some weird slashes']
   ];
 
@@ -397,7 +652,6 @@ function pickWhitespaceReplacementChar() {
     }
   }
 
-  // Fallback to a safe U+2591 Light Shade.
   return ['░', 'some kind of "fog"'];
 }
 
