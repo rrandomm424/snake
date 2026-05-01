@@ -204,3 +204,33 @@ footer {
 }
 
 .icon-share:before { content: '\e811'; }
+
+/* Game switch button styles */
+.game-controls {
+  margin-bottom: 8px;
+}
+
+.game-switch-btn {
+  background-color: #3473ee;
+  color: white;
+  border: none;
+  padding: 8px 16px;
+  border-radius: 4px;
+  font-size: 1rem;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.game-switch-btn:hover {
+  background-color: #2563eb;
+}
+
+@media (prefers-color-scheme: dark) {
+  .game-switch-btn {
+    background-color: #4c84f1;
+  }
+  
+  .game-switch-btn:hover {
+    background-color: #3b7ef1;
+  }
+}
